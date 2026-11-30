@@ -1,30 +1,8 @@
 """Unit tests for Techem EnergyCoach client and parser."""
 
-import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 import pytest
-
-# Mock homeassistant modules so custom_components package can be imported in any environment
-mock_ha = MagicMock()
-for mod in [
-    "homeassistant",
-    "homeassistant.config_entries",
-    "homeassistant.const",
-    "homeassistant.core",
-    "homeassistant.exceptions",
-    "homeassistant.components",
-    "homeassistant.components.sensor",
-    "homeassistant.components.button",
-    "homeassistant.components.recorder",
-    "homeassistant.components.recorder.models",
-    "homeassistant.components.recorder.statistics",
-    "homeassistant.helpers",
-    "homeassistant.helpers.device_registry",
-    "homeassistant.helpers.entity_platform",
-    "homeassistant.helpers.update_coordinator",
-]:
-    sys.modules[mod] = mock_ha
 
 from custom_components.techem_energycoach.client import (
     TechemEnergyCoachClient,

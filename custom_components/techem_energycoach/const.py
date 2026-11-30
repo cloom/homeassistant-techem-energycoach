@@ -23,6 +23,7 @@ DEFAULT_AUTO_IMPORT = True
 METER_TYPE_HOT_WATER = "eau_chaude"
 METER_TYPE_COLD_WATER = "eau_froide"
 METER_TYPE_HEAT = "chauffage"
+METER_TYPE_ALLOCATOR = "repartiteur"
 
 # Services
 SERVICE_IMPORT_HISTORY = "import_historical_data"

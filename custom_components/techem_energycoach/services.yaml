@@ -1,3 +1,3 @@
-import_history:
-  name: Import history
-  description: Manually trigger an import of Techem historical consumption into Home Assistant long-term statistics for the Energy Dashboard.
+import_historical_data:
+  name: Import historical data
+  description: Fetch fresh readings from Techem and import historical consumption into Home Assistant long-term statistics for the Energy Dashboard.

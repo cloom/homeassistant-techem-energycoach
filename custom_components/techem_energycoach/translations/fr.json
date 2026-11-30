@@ -18,6 +18,14 @@
           "granularity": "Granularité de l'historique récent (bimensuelle 15j ou mensuelle)",
           "include_annual_history": "Inclure l'historique annuel multi-années (anciens décomptes)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Ré-authentification Techem EnergyCoach",
+        "description": "Vos identifiants Techem ont été refusés. Veuillez saisir vos identifiants à jour.",
+        "data": {
+          "username": "Adresse E-mail / Identifiant",
+          "password": "Mot de passe"
+        }
       }
     },
     "error": {
@@ -27,7 +35,8 @@
       "unknown": "Erreur inattendue lors de la connexion."
     },
     "abort": {
-      "already_configured": "Ce compte Techem est déjà configuré."
+      "already_configured": "Ce compte Techem est déjà configuré.",
+      "reauth_successful": "Ré-authentification réussie."
     }
   },
   "options": {
@@ -41,6 +50,9 @@
           "granularity": "Granularité de l'historique récent (bimensuelle 15j ou mensuelle)"
         }
       }
+    },
+    "error": {
+      "no_meters_selected": "Vous devez sélectionner au moins un compteur."
     }
   },
   "entity": {
@@ -53,6 +65,12 @@
       },
       "chauffage": {
         "name": "Chauffage"
+      },
+      "repartiteur": {
+        "name": "Répartiteur"
+      },
+      "last_reading_date": {
+        "name": "Dernier relevé"
       }
     },
     "button": {

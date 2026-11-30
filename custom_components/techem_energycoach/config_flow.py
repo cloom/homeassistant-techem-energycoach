@@ -103,6 +103,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             "eau_chaude": "Hot Water",
             "eau_froide": "Cold Water",
             "chauffage": "Heating",
+            "repartiteur": "Heat Cost Allocator",
         }
         meters_dict: dict[str, str] = {}
         for m_type, meter in self._discovered_data.meters.items():
@@ -177,6 +178,60 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             description_placeholders=placeholders,
         )
 
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
+        """Handle reauthentication when Techem credentials become invalid."""
+        self._username = entry_data.get(CONF_USERNAME)
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Confirm new Techem credentials during reauthentication."""
+        errors: dict[str, str] = {}
+        reauth_entry = self.hass.config_entries.async_get_entry(
+            self.context.get("entry_id", "")
+        )
+        default_username = (
+            reauth_entry.data.get(CONF_USERNAME, "") if reauth_entry else (self._username or "")
+        )
+
+        if user_input is not None:
+            username = user_input[CONF_USERNAME]
+            password = user_input[CONF_PASSWORD]
+            client = TechemEnergyCoachClient(username, password)
+            try:
+                await self.hass.async_add_executor_job(client.fetch_data)
+            except TechemAuthError:
+                errors["base"] = "invalid_auth"
+            except TechemConnectionError:
+                errors["base"] = "cannot_connect"
+            except Exception as err:
+                _LOGGER.exception("Unexpected error during reauthentication: %s", err)
+                errors["base"] = "unknown"
+            else:
+                if reauth_entry is not None:
+                    self.hass.config_entries.async_update_entry(
+                        reauth_entry,
+                        data={
+                            **reauth_entry.data,
+                            CONF_USERNAME: username,
+                            CONF_PASSWORD: password,
+                        },
+                    )
+                    await self.hass.config_entries.async_reload(reauth_entry.entry_id)
+                return self.async_abort(reason="reauth_successful")
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_USERNAME, default=default_username): str,
+                    vol.Required(CONF_PASSWORD): str,
+                }
+            ),
+            errors=errors,
+        )
+
     @staticmethod
     @callback
     def async_get_options_flow(
@@ -205,8 +260,14 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Manage the options."""
+        errors: dict[str, str] = {}
+
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            selected_meters = user_input.get(CONF_ENABLED_METERS, [])
+            if not selected_meters:
+                errors["base"] = "no_meters_selected"
+            else:
+                return self.async_create_entry(title="", data=user_input)
 
         entry = self._entry
         coordinator = self.hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("coordinator")
@@ -214,6 +275,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             "eau_chaude": "Hot Water",
             "eau_froide": "Cold Water",
             "chauffage": "Heating",
+            "repartiteur": "Heat Cost Allocator",
         }
         meters_dict: dict[str, str] = {}
         if coordinator and coordinator.data and coordinator.data.meters:
@@ -227,10 +289,11 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 "chauffage": "Heating",
             }
 
-        current_enabled = entry.options.get(
+        raw_enabled = entry.options.get(
             CONF_ENABLED_METERS,
             entry.data.get(CONF_ENABLED_METERS, list(meters_dict.keys())),
         )
+        current_enabled = [m for m in raw_enabled if m in meters_dict] or list(meters_dict.keys())
 
         options_schema = vol.Schema(
             {
@@ -259,5 +322,9 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             }
         )
 
-        return self.async_show_form(step_id="init", data_schema=options_schema)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=options_schema,
+            errors=errors,
+        )
 

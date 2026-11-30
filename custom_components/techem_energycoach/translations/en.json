@@ -18,6 +18,14 @@
           "granularity": "Recent consumption granularity (15-day semi-monthly or monthly)",
           "include_annual_history": "Include multi-year annual history (past annual statements)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate with Techem EnergyCoach",
+        "description": "Your Techem portal credentials were rejected. Please enter your updated credentials.",
+        "data": {
+          "username": "Email / Username",
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -27,7 +35,8 @@
       "unknown": "Unexpected error while connecting."
     },
     "abort": {
-      "already_configured": "This Techem account is already configured."
+      "already_configured": "This Techem account is already configured.",
+      "reauth_successful": "Re-authentication was successful."
     }
   },
   "options": {
@@ -41,6 +50,9 @@
           "granularity": "Recent consumption granularity (15-day semi-monthly or monthly)"
         }
       }
+    },
+    "error": {
+      "no_meters_selected": "You must select at least one meter."
     }
   },
   "entity": {
@@ -53,6 +65,12 @@
       },
       "chauffage": {
         "name": "Heating"
+      },
+      "repartiteur": {
+        "name": "Heat Cost Allocator"
+      },
+      "last_reading_date": {
+        "name": "Last reading date"
       }
     },
     "button": {

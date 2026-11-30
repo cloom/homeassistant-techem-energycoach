@@ -35,7 +35,11 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         for entry_id, entry_data in hass.data.get(DOMAIN, {}).items():
             coordinator: TechemCoordinator = entry_data.get("coordinator")
             entry = hass.config_entries.async_get_entry(entry_id)
-            if coordinator and coordinator.data and entry:
+            if coordinator and entry:
+                await coordinator.async_refresh()
+                if not coordinator.data:
+                    _LOGGER.warning("Skipping manual history import for %s: no data available", entry_id)
+                    continue
                 _LOGGER.info("Manual history import requested via service for %s", entry_id)
                 include_annual = entry.options.get(
                     CONF_INCLUDE_ANNUAL_HISTORY, DEFAULT_INCLUDE_ANNUAL_HISTORY

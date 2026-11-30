@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -12,6 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .client import MeterReading, TechemData
 from .const import (
+    DOMAIN,
     METER_TYPE_HOT_WATER,
     METER_TYPE_COLD_WATER,
     METER_TYPE_HEAT,
@@ -29,6 +30,7 @@ def build_meter_statistics_timeline(
     annual_history: list[dict[str, Any]] | None = None,
     include_annual_history: bool = True,
     granularity: str = GRANULARITY_BIMONTHLY,
+    now: datetime | None = None,
 ) -> list[tuple[datetime, float, float]]:
     """Build chronological statistics entries (start_dt, delta, cumulative_sum).
 
@@ -37,9 +39,22 @@ def build_meter_statistics_timeline(
     """
     is_water = m_type in (METER_TYPE_HOT_WATER, METER_TYPE_COLD_WATER)
     factor = 0.1 if is_water else 1.0
+    now_utc = now if now is not None else datetime.now(timezone.utc)
+    now_hour = now_utc.replace(minute=0, second=0, microsecond=0)
 
-    recent_entries: list[tuple[datetime, float]] = []
+    recent_by_dt: dict[datetime, float] = {}
     covered_months: set[tuple[int, int]] = set()
+
+    def _add_recent(start_dt: datetime, val_converted: float) -> None:
+        if start_dt > now_utc:
+            if val_converted <= 0.0:
+                # Skip future periods (e.g. 2nd quinzaine before day 16 of current month)
+                return
+            start_dt = now_hour
+        recent_by_dt[start_dt] = round(
+            recent_by_dt.get(start_dt, 0.0) + val_converted,
+            3 if is_water else 1,
+        )
 
     # 1. Semi-monthly (15-day) quinzaines if requested and available
     if granularity == GRANULARITY_BIMONTHLY and meter.bimonthly_consumption:
@@ -51,7 +66,7 @@ def build_meter_statistics_timeline(
             start_day = 1 if dt.day <= 15 else 16
             start_dt = dt.replace(day=start_day, hour=0, minute=0, second=0, microsecond=0)
             val_converted = round(val * factor, 3) if is_water else float(val)
-            recent_entries.append((start_dt, val_converted))
+            _add_recent(start_dt, val_converted)
             covered_months.add((dt.year, dt.month))
 
         # Check if any month in monthly_consumption is not covered by bimonthly
@@ -63,7 +78,7 @@ def build_meter_statistics_timeline(
             if (dt.year, dt.month) not in covered_months:
                 start_dt = dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
                 val_converted = round(val * factor, 3) if is_water else float(val)
-                recent_entries.append((start_dt, val_converted))
+                _add_recent(start_dt, val_converted)
     elif meter.monthly_consumption:
         for m_str, val in meter.monthly_consumption.items():
             try:
@@ -72,9 +87,11 @@ def build_meter_statistics_timeline(
                 continue
             start_dt = dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
             val_converted = round(val * factor, 3) if is_water else float(val)
-            recent_entries.append((start_dt, val_converted))
+            _add_recent(start_dt, val_converted)
 
-    recent_entries.sort(key=lambda x: x[0])
+    recent_entries: list[tuple[datetime, float]] = sorted(
+        recent_by_dt.items(), key=lambda x: x[0]
+    )
     earliest_recent_dt = recent_entries[0][0] if recent_entries else None
     transition_year = earliest_recent_dt.year if earliest_recent_dt else None
 
@@ -111,10 +128,12 @@ def build_meter_statistics_timeline(
 
     full_entries: list[tuple[datetime, float]] = []
     if transition_year:
-        # Closed past years strictly before transition year (at Dec 31st 23:00 UTC)
+        # Closed past years strictly before transition year.
+        # Use 12:00 UTC on Dec 31st (13:00 CET in Belgium) so the timestamp stays
+        # strictly inside year `y` in every timezone (23:00 UTC rolls into Jan 1 of y+1 in CET!).
         for y, val in sorted(annual_by_year.items()):
             if y < transition_year:
-                dt = datetime(y, 12, 31, 23, 0, tzinfo=timezone.utc)
+                dt = datetime(y, 12, 31, 12, 0, tzinfo=timezone.utc)
                 full_entries.append((dt, val))
 
         # ZERO EXTRAPOLATION:
@@ -123,7 +142,7 @@ def build_meter_statistics_timeline(
         # authentic, measured meter readings (recent_entries).
     elif annual_by_year:
         for y, val in sorted(annual_by_year.items()):
-            dt = datetime(y, 12, 31, 23, 0, tzinfo=timezone.utc)
+            dt = datetime(y, 12, 31, 12, 0, tzinfo=timezone.utc)
             full_entries.append((dt, val))
 
     full_entries.extend(recent_entries)
@@ -166,6 +185,14 @@ async def async_import_techem_history(
     except ImportError as err:
         raise HomeAssistantError(f"Recorder API unavailable: {err}") from err
 
+    ent_reg = None
+    try:
+        from homeassistant.helpers import entity_registry as er
+
+        ent_reg = er.async_get(hass)
+    except Exception:
+        ent_reg = None
+
     imported_counts: dict[str, int] = {}
 
     for m_type, meter in data.meters.items():
@@ -186,7 +213,17 @@ async def async_import_techem_history(
 
         is_water = m_type in (METER_TYPE_HOT_WATER, METER_TYPE_COLD_WATER)
         unit = "m³" if is_water else "units"
-        statistic_id = f"sensor.techem_{meter.meter_id}_{m_type}"
+        unique_id = f"techem_{meter.meter_id}_{m_type}"
+        resolved_entity_id = (
+            ent_reg.async_get_entity_id("sensor", DOMAIN, unique_id)
+            if ent_reg is not None
+            else None
+        )
+        statistic_id = (
+            resolved_entity_id
+            if isinstance(resolved_entity_id, str) and resolved_entity_id
+            else f"sensor.techem_{meter.meter_id}_{m_type}"
+        )
         stat_name = f"Techem {m_type.replace('_', ' ').title()}"
 
         metadata: dict[str, Any] = {
@@ -207,7 +244,8 @@ async def async_import_techem_history(
             for dt, delta, cum_sum in timeline
         ]
 
-        # Clear any prior long-term statistics for this sensor to eliminate legacy/corrupt records
+        # Clear any prior long-term & short-term statistics for this sensor first
+        # (enqueued FIFO on the single-threaded Recorder worker ahead of imports below).
         try:
             from homeassistant.components.recorder import get_instance
 
@@ -232,85 +270,31 @@ async def async_import_techem_history(
         async_import_statistics(hass, metadata, stat_entries)  # type: ignore[arg-type]
         imported_counts[statistic_id] = len(stat_entries)
 
-        # Ensure short-term statistics and live sensor continuity:
-        # 1. Seed StatisticsShortTerm with the final historical record so that
-        # when Home Assistant's core sensor recorder starts compiling this sensor,
-        # it starts its cumulative sum from timeline[-1].sum instead of 0.0.
+        # Seed StatisticsShortTerm so the live sensor continues seamlessly from final_cum_sum:
+        # - state MUST be the live sensor's full current-month value (NOT stat_entries[-1].state,
+        #   which in bimonthly mode is only the 2nd quinzaine — using the 2nd quinzaine would cause
+        #   HA's recorder to compute (full_month - 2nd_quinzaine) and double-count the 1st quinzaine!).
+        # - start is stamped at max(current UTC hour, last_dt) so it stays within purge_keep_days.
         try:
             from homeassistant.components.recorder import get_instance
             from homeassistant.components.recorder.db_schema import StatisticsShortTerm
 
             recorder_instance = get_instance(hass)
+            last_dt, _, final_cum_sum = timeline[-1]
+            now_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+            seed_dt = max(now_hour, last_dt)
+            short_term_seed = StatisticData(
+                start=seed_dt,
+                state=meter.current_value_m3_or_units,
+                sum=final_cum_sum,
+            )
             recorder_instance.async_import_statistics(
                 metadata,
-                [stat_entries[-1]],
+                [short_term_seed],
                 StatisticsShortTerm,
             )
         except Exception as err:
             _LOGGER.debug("Could not seed short-term statistics for %s: %s", statistic_id, err)
-
-        # 2. Check if the live sensor already compiled any records with sum == 0.0
-        # (e.g. if the integration was already running before historical import was invoked).
-        # If so, automatically adjust those records to eliminate the drop/negative consumption.
-        try:
-            from homeassistant.components.recorder import get_instance
-            from homeassistant.components.recorder.statistics import statistics_during_period
-
-            recorder_instance = get_instance(hass)
-            final_cum_sum = (
-                stat_entries[-1]["sum"]
-                if isinstance(stat_entries[-1], dict)
-                else stat_entries[-1].sum
-            )
-            last_dt = (
-                stat_entries[-1]["start"]
-                if isinstance(stat_entries[-1], dict)
-                else stat_entries[-1].start
-            )
-
-            future_stats = await hass.async_add_executor_job(
-                statistics_during_period,
-                hass,
-                last_dt,
-                None,
-                {statistic_id},
-                "hour",
-                None,
-                {"sum"},
-            )
-            rows = future_stats.get(statistic_id, [])
-            drop_start = None
-            drop_sum = 0.0
-            for r in rows:
-                r_sum = r.get("sum")
-                if r_sum is not None and r_sum < final_cum_sum - 1e-4:
-                    drop_start = r.get("start")
-                    drop_sum = r_sum
-                    break
-
-            if drop_start is not None:
-                if isinstance(drop_start, (int, float)):
-                    dt_drop = datetime.fromtimestamp(drop_start, tz=timezone.utc)
-                else:
-                    dt_drop = drop_start
-                adj = round(final_cum_sum - drop_sum, 3) if is_water else round(final_cum_sum - drop_sum, 1)
-                _LOGGER.info(
-                    "Fixing statistical drop for %s at %s (sum=%s < %s): applying adjustment +%s %s",
-                    statistic_id,
-                    dt_drop,
-                    drop_sum,
-                    final_cum_sum,
-                    adj,
-                    unit,
-                )
-                recorder_instance.async_adjust_statistics(
-                    statistic_id,
-                    dt_drop,
-                    adj,
-                    unit,
-                )
-        except Exception as err:
-            _LOGGER.debug("Could not check/adjust statistical continuity for %s: %s", statistic_id, err)
 
     return imported_counts
 

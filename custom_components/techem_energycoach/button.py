@@ -11,6 +11,7 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -43,7 +44,7 @@ class TechemImportHistoryButton(CoordinatorEntity[TechemCoordinator], ButtonEnti
     """Button to trigger import of historical consumption into the Energy Dashboard."""
 
     _attr_has_entity_name = True
-    _attr_name = "Importer les statistiques historiques"
+    _attr_translation_key = "import_history"
     _attr_icon = "mdi:database-import"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_entity_registry_enabled_default = True
@@ -82,43 +83,45 @@ class TechemImportHistoryButton(CoordinatorEntity[TechemCoordinator], ButtonEnti
         self.async_write_ha_state()
 
         try:
+            # Always fetch fresh readings from Techem before importing history
+            await self.coordinator.async_refresh()
+
             if not self.coordinator.data:
-                await self.coordinator.async_request_refresh()
+                raise HomeAssistantError("Unable to fetch Techem data for historical import.")
 
-            if self.coordinator.data:
-                _LOGGER.info("Starting manual import of Techem history...")
-                include_annual = self.entry.options.get(
-                    CONF_INCLUDE_ANNUAL_HISTORY, DEFAULT_INCLUDE_ANNUAL_HISTORY
-                )
-                granularity = self.entry.options.get(
-                    CONF_GRANULARITY, GRANULARITY_BIMONTHLY
-                )
-                enabled_meters = self.entry.options.get(
-                    CONF_ENABLED_METERS,
-                    self.entry.data.get(CONF_ENABLED_METERS, None),
-                )
-                counts = await async_import_techem_history(
-                    self.hass,
-                    self.coordinator.data,
-                    include_annual_history=include_annual,
-                    granularity=granularity,
-                    enabled_meters=enabled_meters,
-                )
-                self._last_import_time = datetime.now(timezone.utc).isoformat()
-                self._last_import_status = "success"
-                self._last_import_result = counts
-                _LOGGER.info("Techem history manually imported successfully: %s", counts)
+            _LOGGER.info("Starting manual import of Techem history...")
+            include_annual = self.entry.options.get(
+                CONF_INCLUDE_ANNUAL_HISTORY, DEFAULT_INCLUDE_ANNUAL_HISTORY
+            )
+            granularity = self.entry.options.get(
+                CONF_GRANULARITY, GRANULARITY_BIMONTHLY
+            )
+            enabled_meters = self.entry.options.get(
+                CONF_ENABLED_METERS,
+                self.entry.data.get(CONF_ENABLED_METERS, None),
+            )
+            counts = await async_import_techem_history(
+                self.hass,
+                self.coordinator.data,
+                include_annual_history=include_annual,
+                granularity=granularity,
+                enabled_meters=enabled_meters,
+            )
+            self._last_import_time = datetime.now(timezone.utc).isoformat()
+            self._last_import_status = "success"
+            self._last_import_result = counts
+            _LOGGER.info("Techem history manually imported successfully: %s", counts)
 
-                total_points = sum(counts.values()) if counts else 0
-                meter_count = len(counts) if counts else 0
-                persistent_notification.async_create(
-                    self.hass,
-                    f"Techem historical import completed successfully.\n\n"
-                    f"• {total_points} data points imported across {meter_count} meter(s).\n"
-                    f"• You can now configure these meters in Settings → Dashboards → Energy.",
-                    title="Techem EnergyCoach",
-                    notification_id=f"techem_import_{self.entry.entry_id}",
-                )
+            total_points = sum(counts.values()) if counts else 0
+            meter_count = len(counts) if counts else 0
+            persistent_notification.async_create(
+                self.hass,
+                f"Techem historical import completed successfully.\n\n"
+                f"• {total_points} data points imported across {meter_count} meter(s).\n"
+                f"• You can now configure these meters in Settings → Dashboards → Energy.",
+                title="Techem EnergyCoach",
+                notification_id=f"techem_import_{self.entry.entry_id}",
+            )
         except Exception as err:
             self._last_import_status = "error"
             _LOGGER.exception("Error during manual Techem history import: %s", err)
@@ -141,5 +144,5 @@ class TechemImportHistoryButton(CoordinatorEntity[TechemCoordinator], ButtonEnti
             name=f"Techem EnergyCoach ({self.entry.data.get('username', 'Occupant')})",
             manufacturer="Techem",
             model="EnergyCoach WebDev",
-            suggested_area="Appartement",
+            suggested_area="Apartment",
         )
